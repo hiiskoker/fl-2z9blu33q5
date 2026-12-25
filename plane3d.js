@@ -172,6 +172,49 @@
     return W;
   }
 
+  // ---------- ready-made models (GPL-2.0, see models-license.txt); the code-built plane above stays as fallback ----------
+  const FILES = { A21N: 'a321.glb', A333: 'a333.glb' }, RED = '#c8102e', cache = {};
+  const emblem = (g, x, y, r, flip) => { g.save(); g.translate(x, y); g.scale((flip ? -1 : 1) * r / 118, r / 118); g.translate(-128, -128); g.strokeStyle = g.fillStyle = '#fff'; g.lineWidth = 12; g.beginPath(); g.arc(128, 128, 112, 0, 7); g.stroke(); g.beginPath(); g.moveTo(52, 150); g.quadraticCurveTo(110, 138, 150, 96); g.quadraticCurveTo(170, 74, 200, 72); g.quadraticCurveTo(176, 92, 168, 118); g.quadraticCurveTo(150, 168, 96, 176); g.quadraticCurveTo(70, 176, 52, 150); g.fill(); g.restore(); };
+  const poly = (g, pts) => { g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); g.fill(); };
+  const title = (g, x, y, size, w) => { g.fillStyle = '#1d3a7a'; g.font = '700 ' + size + 'px "Helvetica Neue", Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('TURKISH AIRLINES', x, y, w); };
+  const repaint = (t, w, h, unit, f) => { const n = tex(cv(w, h, g => { g.drawImage(t.image, 0, 0, w, h); g.scale(w / unit, w / unit); f(g); })); n.flipY = false; n.wrapS = t.wrapS; n.wrapT = t.wrapT; return n; };
+  // coordinates below are on a sheet 700 (A321) or 1400 (A330) units wide
+  const paint321 = t => repaint(t, 2048, 2048, 700, g => {
+    const door = [205, 40, 28, 48]; g.fillStyle = '#f5f5f5'; g.fillRect(90, 60, 72, 26); g.fillRect(512, 196, 74, 26); g.fillRect(505, 38, 142, 76); g.fillRect(50, 174, 142, 76);
+    const k = t.image.width / 700; for (const [x, y] of [[560, 40], [111, 176]]) g.drawImage(t.image, door[0] * k, door[1] * k, door[2] * k, door[3] * k, x, y, door[2], door[3]);
+    g.fillStyle = '#e4e6e9'; g.fillRect(172, 272, 82, 78); g.fillRect(446, 272, 82, 78); g.fillStyle = RED;
+    for (const m of [x => x, x => 700 - x]) poly(g, [[62, 533], [110, 533], [118, 526], [205, 526], [205, 600], [290, 698], [60, 698]].map(([x, y]) => [m(x), y]));
+    emblem(g, 148, 606, 30); emblem(g, 552, 606, 30, true); title(g, 146, 49, 13, 118); title(g, 554, 185, 13, 118); });
+  const paint333 = t => repaint(t, 4096, 2048, 1400, g => {
+    g.globalCompositeOperation = 'multiply'; g.fillStyle = RED; const tail = [[0, 30], [72, 30], [98, 50], [222, 200], [292, 226], [68, 226], [0, 45]];
+    poly(g, tail); poly(g, tail.map(([x, y]) => [1400 - x, y + 333])); for (const [x, y] of [[240, 45], [455, 45], [766, 396], [982, 396]]) g.fillRect(x, y, 182, 112);
+    g.globalCompositeOperation = 'source-over'; emblem(g, 103, 130, 38); emblem(g, 1297, 463, 38, true); title(g, 1130, 246, 25, 236); title(g, 270, 579, 25, 236); });
+  const lit333 = t => { const c = cv(2048, 1024, (g, w, h) => { g.drawImage(t.image, 0, 0, w, h); const k = w / 1400, d = g.getImageData(0, 0, w, h), a = d.data; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 4, yy = y / k, on = ((yy > 261 && yy < 279) || (yy > 593 && yy < 611)) && a[i] + a[i + 1] + a[i + 2] < 330 && a[i + 3] > 200; a[i] = on ? 255 : 0; a[i + 1] = on ? 214 : 0; a[i + 2] = on ? 150 : 0; a[i + 3] = 255; } g.putImageData(d, 0, 0); }), n = tex(c); n.flipY = false; return n; };
+  function dress(c, root) {
+    const seen = new Map(), lit = [];
+    root.traverse(o => { if (!o.isMesh) return; o.castShadow = o.receiveShadow = true; const one = m => { if (seen.has(m)) return seen.get(m); const n = m.clone(); seen.set(m, n); n.side = T.DoubleSide; n.roughness = .38; n.metalness = .05; n.envMapIntensity = .7;
+      const im = m.map && m.map.name || '';
+      if (c === 'A21N') { if (m.map) n.map = cache.t321 = cache.t321 || paint321(m.map); if (/^Glass/.test(m.name)) { n.transparent = false; n.opacity = 1; n.depthWrite = true; n.color.set(0x141b25); n.roughness = .12; n.metalness = .3; n.emissive.set(0xffd696); n.emissiveIntensity = 0; lit.push(n); } if (m.name === 'DefaultWhite.009') n.color.set(RED); if (/^DefaultWhite/.test(m.name) && m.name !== 'DefaultWhite.009') n.color.set(0xffffff); if (m.name === 'aluminum' || m.name === 'Nozzle') { n.metalness = .7; n.roughness = .4; } }
+      else { n.color.setRGB(1, 1, 1); if (m.name === 'ac3dmat3') n.color.copy(m.color); if (m.name === 'ac3dmat0') n.color.copy(m.color); if (/^323_blank/.test(im)) { n.map = cache.t333 = cache.t333 || paint333(m.map); n.emissiveMap = cache.l333 = cache.l333 || lit333(m.map); n.emissive.set(0xffffff); n.emissiveIntensity = 0; lit.push(n); } }
+      return n; }; o.material = Array.isArray(o.material) ? o.material.map(one) : one(o.material); });
+    return lit;
+  }
+  function useModel(c, A, done) {
+    if (!FILES[c] || !T.GLTFLoader) return;
+    (cache[c] = cache[c] || new Promise((ok, no) => new T.GLTFLoader().load(FILES[c], g => ok(g.scene), undefined, no))).then(src => {
+      if (!A.P.parent) return; const p = A.p, body = src.clone(true), lit = dress(c, body), hold = new T.Group(); hold.add(body); body.rotation.y = HP; hold.updateMatrixWorld(true);
+      const bb = new T.Box3().setFromObject(hold), k = p.L / (bb.max.x - bb.min.x), fb = new T.Box3(); body.traverse(o => { if (o.isMesh && /^(Fuselage003|fuselage003)$/.test(o.name)) fb.expandByObject(o); });
+      if (fb.isEmpty()) throw new Error('model body not found');
+      const mid = c === 'A333' ? fb.min.y + p.R : (fb.min.y + fb.max.y) / 2; hold.scale.setScalar(k); hold.position.set(p.L / 2 - bb.max.x * k, -mid * k, -(bb.min.z + bb.max.z) / 2 * k); hold.updateMatrixWorld(true);
+      const tip = { 1: new T.Vector3(), '-1': new T.Vector3() }, v = new T.Vector3(), fans = {}; body.traverse(o => { if (!o.isMesh) return; const a = o.geometry.attributes.position; for (let i = 0; i < a.count; i += 3) { v.fromBufferAttribute(a, i).applyMatrix4(o.matrixWorld); const s = v.z > 0 ? 1 : -1; if (Math.abs(v.z) > Math.abs(tip[s].z)) tip[s].copy(v); } if (/^(fanWheel|blades|fan0|fan1)/.test(o.name)) (fans[o.getWorldPosition(new T.Vector3()) && new T.Box3().setFromObject(o).getCenter(new T.Vector3()).z > 0 ? 1 : -1] ||= []).push(o); });
+      A.P.children.slice().forEach(o => { if (o !== A.gear && !o.isSprite && !o.isLight && o !== A.lights.spot.target) A.P.remove(o); });
+      A.lights.strobe.forEach(st => { const s = st.position.z > 0 ? 1 : -1, old = st.position.clone(); A.P.children.forEach(o => { if (o.isSprite && o.position.distanceTo(old) < .01) o.position.copy(tip[s]); }); });
+      const hub = new T.Group(); hub.add(hold); hub.updateMatrixWorld(true); A.fans.length = 0;
+      for (const s in fans) { const piv = new T.Group(); new T.Box3().setFromObject(fans[s][0]).getCenter(piv.position); hub.add(piv); hub.updateMatrixWorld(true); fans[s].forEach(o => piv.attach(o)); A.fans.push(piv); }
+      A.P.add(hub); A.flaps.length = 0; A.model = true; A.fus = { material: { set emissiveIntensity(x) { lit.forEach(m => { m.emissiveIntensity = x; }); } } }; done();
+    }).catch(e => { console.warn('model not used', e && e.message); });
+  }
+
   function create(canvas) {
     let rn; try { rn = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }); } catch (e) { return null; }
     rn.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); rn.outputEncoding = T.sRGBEncoding; rn.shadowMap.enabled = true; rn.shadowMap.type = T.PCFSoftShadowMap; rn.toneMapping = T.ACESFilmicToneMapping; rn.toneMappingExposure = .92;
@@ -192,7 +235,7 @@
     canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
     canvas.addEventListener('wheel', e => { e.preventDefault(); zoom = Math.min(2.6, Math.max(.45, zoom * (e.deltaY > 0 ? 1.1 : .91))); }, { passive: false });
 
-    function setType(c) { if (c === code || !TYPES[c]) return; code = c; if (A) scene.remove(A.P); A = buildPlane(c); scene.add(A.P);
+    function setType(c) { if (c === code || !TYPES[c]) return; code = c; if (A) scene.remove(A.P); A = buildPlane(c); scene.add(A.P); useModel(c, A, () => { skyKey = ''; });
       const p = A.p, s = sun.shadow.camera; s.left = -p.L * .8; s.right = p.L * .8; s.top = p.L * .8; s.bottom = -p.L * .8; s.near = 1; s.far = 600; s.updateProjectionMatrix();
       // terminal and jet bridge sized for this aircraft (door 1 is on the left side)
       const tz = -(p.semi + 46); W.tz = tz; W.gate.position.set(10, 0, tz); while (W.bridge.children.length) W.bridge.remove(W.bridge.children[0]);
@@ -211,7 +254,7 @@
       const fz = p.ez + 9, fxx = p.lex - p.rc * .2; bx(8, 2.4, 2.5, fxx - 1, 1.9, fz, mm(0xe9ebee)); bx(2.2, 2.2, 2.5, fxx + 4.6, 1.6, fz, mm(0x9a0018)); wheelsAt(fxx + .6, fz, 1.2, 3.2);
       const cone = new T.ConeGeometry(.28, .7, 10), cm = mm(0xff6a13); for (const [x, z] of [[p.L / 2 + 2, 3], [p.L / 2 + 2, -3], [p.lex - (p.semi - 2) * Math.tan(p.sweep * D) + 2, p.semi + 2], [p.lex - (p.semi - 2) * Math.tan(p.sweep * D) + 2, -p.semi - 2], [-p.L / 2 - 2, 0]]) { const o = new T.Mesh(cone, cm); o.position.set(x, .35, z); W.gse.add(o); }
       W.blob.scale.set(p.L * 1.15, 1, p.semi * 1.5); }
-    function resize(w, h) { if (!w || !h) return; rn.setSize(w, h, false); cam.aspect = w / h; cam.fov = w < h * 1.15 ? 50 : 38; cam.updateProjectionMatrix(); }
+    function resize(w, h) { if (!w || !h) return; rn.setSize(w, h, false); cam.aspect = w / h; cam.fov = w < h * 1.15 ? 50 : 38; if (w < 760 && h > 300) cam.setViewOffset(w, h, 0, -h * .13, w, h); else cam.clearViewOffset(); cam.updateProjectionMatrix(); }
     function set(s) { Object.assign(st, s); }
     const lerpC = (a, b, t) => new T.Color(a).lerp(new T.Color(b), t), clamp = x => Math.min(1, Math.max(0, x));
     function sky(day, dusk) { const k = Math.round(day * 40) + '_' + Math.round(dusk * 20); if (k === skyKey) return; skyKey = k;
@@ -244,7 +287,7 @@
       const tall = cam.aspect < 1.15, R = p.L * (tall ? 1.55 : 1.18) * zoom, minY = gy + 1.6; let cy = Math.sin(el) * R, ch = Math.cos(el) * R; if (!air && cy < minY) cy = minY;
       cam.position.set(Math.cos(az) * ch, cy, Math.sin(az) * ch); if (gate && cam.position.z < W.tz + 30) cam.position.z = W.tz + 30; cam.lookAt(0, tall ? -p.R * .2 : 0, 0); W.dome.position.copy(cam.position); W.puffs.position.set(cam.position.x, gy, cam.position.z); W.puffs.visible = !air; W.sun.position.copy(cam.position).addScaledVector(sd, 8000); rn.render(scene, cam); }
     window.__cam = (a, e) => { az = a; el = e; };
-    return { setType, set, resize, frame, name: () => A ? A.p.name : '', types: TYPES };
+    return { setType, set, resize, frame, model: () => !!(A && A.model), name: () => A ? A.p.name : '', types: TYPES };
   }
   window.Plane3D = { create, TYPES };
 })();
