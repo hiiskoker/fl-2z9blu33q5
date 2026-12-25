@@ -17,9 +17,9 @@
   // ---------- fuselage ----------
   function fuselage(p) {
     const { L, R } = p, fn = 3.3 * R / L, ft = 6.8 * R / L;
-    const rad = s => s < fn ? R * Math.pow(Math.max(0, 1 - Math.pow(1 - s / fn, 2)), .55) : s > 1 - ft ? R * (1 - .88 * Math.pow((s - (1 - ft)) / ft, 1.5)) : R;
+    const rad = s => s < fn ? R * Math.pow(Math.max(0, 1 - Math.pow(1 - s / fn, 2)), .55) : s > 1 - ft ? R * Math.max(0, 1 - .93 * Math.pow((s - (1 - ft)) / ft, 1.45)) * (s > .997 ? 0 : 1) : R;
     const pts = [], N = 72; for (let i = 0; i <= N; i++) { const s = (1 - Math.cos(Math.PI * i / N)) / 2; pts.push(new T.Vector2(Math.max(rad(s), .002), L / 2 - s * L)); }
-    const geo = new T.LatheGeometry(pts, 56); geo.rotateZ(-HP);
+    pts.reverse(); const geo = new T.LatheGeometry(pts, 56); geo.rotateZ(-HP);
     const pos = geo.attributes.position, uv = geo.attributes.uv;
     for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), s = Math.min(1, Math.max(0, (L / 2 - x) / L)), r = rad(s); let y = pos.getY(i); if (s < fn) y -= (R - r) * .3; else if (s > 1 - ft) y += (R - r) * .8; pos.setY(i, y); uv.setXY(i, s, uv.getX(i)); }
     geo.computeVertexNormals();
@@ -34,8 +34,8 @@
       g.strokeStyle = 'rgba(70,80,96,.85)'; g.lineWidth = 2.5; const dw = (R > 2.5 ? 1.07 : .86) * mx, dh = 1.9 * my;
       for (const f of p.doors) { const x = f * W - dw / 2; for (const y of [-1.5 * my, H - 1.5 * my, .5 * H - .4 * my]) { g.strokeRect(x, y, dw, dh); g.fillStyle = '#18212d'; g.fillRect(x + dw * .35, y + (y > H * .25 && y < H * .75 ? dh * .22 : dh * .62), dw * .3, dh * .16); } }
       const fs = 1.18 * my; g.font = `700 ${fs}px "Helvetica Neue",Arial,sans-serif`; g.fillStyle = '#222b40'; g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.save(); g.translate(.275 * W, .985 * H - 1.55 * my); g.fillText('TURKISH AIRLINES', 0, 0); g.restore();
-      g.save(); g.translate(.275 * W, .515 * H + 1.55 * my); g.scale(-1, -1); g.fillText('TURKISH AIRLINES', 0, 0); g.restore();
+      g.save(); g.translate(.275 * W, .985 * H - 1.55 * my); g.scale(-1, 1); g.fillText('TURKISH AIRLINES', 0, 0); g.restore();
+      g.save(); g.translate(.275 * W, .515 * H + 1.55 * my); g.scale(1, -1); g.fillText('TURKISH AIRLINES', 0, 0); g.restore();
     }), { flipY: false });
     const emap = tex(cv(2048, 512, (g, w, h) => { g.fillStyle = '#000'; g.fillRect(0, 0, w, h); windows(g, w, h, '#ffd98a'); cockpit(g, w, h, '#3a4a40'); }), { flipY: false });
     const mat = new T.MeshPhysicalMaterial({ map, emissiveMap: emap, emissive: 0xffffff, emissiveIntensity: 0, roughness: .3, metalness: .05, clearcoat: .8, clearcoatRoughness: .12 });
@@ -48,7 +48,7 @@
     const n = FOIL.length, v = [], idx = [];
     for (const s of secs) for (const [a, b] of FOIL) v.push(s.p[0] - a * s.c + s.tv[0] * b * s.c * s.th * 2, s.p[1] + s.tv[1] * b * s.c * s.th * 2, s.p[2] + s.tv[2] * b * s.c * s.th * 2);
     for (let k = 0; k < secs.length - 1; k++) for (let i = 0; i < n; i++) { const a = k * n + i, b = k * n + (i + 1) % n, c = a + n, d = b + n; idx.push(a, c, b, b, c, d); }
-    const last = (secs.length - 1) * n; for (let i = 1; i < n - 1; i++) idx.push(last, last + i, last + i + 1);
+    const last = (secs.length - 1) * n; for (let i = 1; i < n - 1; i++) { idx.push(last, last + i, last + i + 1); idx.push(0, i + 1, i); }
     const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(v, 3)); g.setIndex(idx); g.computeVertexNormals();
     const m = new T.Mesh(g, mat); m.castShadow = true; return m;
   }
@@ -61,7 +61,7 @@
     g.add(new T.Mesh(new T.LatheGeometry([[.84, .5], [1, .4], [1.18, .1]].map(([a, r]) => new T.Vector2(r * rd, -a * el)), 28).rotateZ(-HP), mats.metal));
     const lip = new T.Mesh(new T.TorusGeometry(.865 * rd, .05 * rd, 10, 40), mats.chrome); lip.rotation.y = HP; lip.position.x = -.015 * el; g.add(lip);
     const py = new T.Mesh(new T.BoxGeometry(el * .78, rd * .9, .28), mats.nacelle); py.position.set(-el * .52, rd * 1.1, 0); py.castShadow = true; g.add(py);
-    g.userData.fan = fan; return g;
+    const dark = new T.MeshStandardMaterial({ color: 0x0b0d10, roughness: .9, side: T.DoubleSide }); const back = new T.Mesh(new T.RingGeometry(.2 * rd, .53 * rd, 32), dark); back.rotation.y = HP; back.position.x = -.9 * el; g.add(back); const noz = new T.Mesh(new T.CircleGeometry(.4 * rd, 28), dark); noz.rotation.y = HP; noz.position.x = -1.0 * el; g.add(noz); const plug = new T.Mesh(new T.ConeGeometry(.22 * rd, .34 * el, 24).rotateZ(HP), mats.metal); plug.position.x = -1.1 * el; g.add(plug); const inlet = new T.Mesh(new T.CylinderGeometry(.82 * rd, .82 * rd, .16 * el, 32, 1, true).rotateZ(HP), dark); inlet.position.x = -.07 * el; g.add(inlet); g.userData.fan = fan; return g;
   }
 
   function gearLeg(x, z, yTop, yAxle, rw, pairs, spread, mats, wheels) {
@@ -99,7 +99,7 @@
       for (const f of [.24, .46, .68]) { const z = z0 + (p.semi - z0) * f, c = chord(z), ff = new T.Mesh(new T.SphereGeometry(1, 16, 10), mats.white); ff.scale.set(c * .42, c * .055 + .12, .26); ff.position.set(wle(z) - c * .78, wy(z) - c * .05 - .12, s * z); ff.castShadow = true; P.add(ff); }
       const rd2 = p.ed / 2, dec = new T.Mesh(new T.CircleGeometry(rd2 * .36, 32), new T.MeshBasicMaterial({ map: roundel, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 })); dec.position.set(e.position.x - p.el * .42, e.position.y, e.position.z + s * (rd2 * .985)); if (s < 0) dec.rotation.y = Math.PI; P.add(dec);
       const nav = glow(s > 0 ? 0x38ff7a : 0xff3030, 1.6); nav.position.set(tip.p[0] - p.tc * .2, tip.p[1] + .1, s * (p.semi + .15)); P.add(nav);
-      const st = glow(0xffffff, 7); st.position.copy(nav.position); P.add(st); (lights.strobe = lights.strobe || []).push(st);
+      const st = glow(0xffffff, 3.2); st.position.copy(nav.position); P.add(st); (lights.strobe = lights.strobe || []).push(st);
       const ll = glow(0xfff6dc, 4.5); ll.position.set(wle(z0 + 1.2) + .3, wy(z0 + 1.2) - .1, s * (z0 + 1.2)); P.add(ll); (lights.land = lights.land || []).push(ll);
     }
     const belly = new T.Mesh(new T.SphereGeometry(1, 32, 20), mats.white); belly.scale.set(p.rc * .78, R * .55, R * 1.12); belly.position.set(p.lex - p.rc * .5, -R * .62, 0); P.add(belly);
