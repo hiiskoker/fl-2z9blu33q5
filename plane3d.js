@@ -1,0 +1,250 @@
+// 3D airliner and airport scene, built in code with three.js (no downloaded model).
+// Dimensions follow the real aircraft: lengths, spans, fuselage widths, engine sizes.
+(function () {
+  const T = THREE, D = Math.PI / 180, HP = Math.PI / 2;
+  const TYPES = {
+    A333: { name: 'Airbus A330-300', L: 63.7, R: 2.82, semi: 30.2, rc: 10.6, tc: 2.4, lex: 6.5, sweep: 32, dih: 5, ez: 9.4, ed: 3.1, el: 5.6, efwd: .55, edrop: .5, finH: 8.6, finRc: 8.2, finTc: 3.1, hs: 9.7, hrc: 5.6, htc: 2, gz: 5.35, gx: -2.6, nx: -7, bogie: 2, rw: .68, cy: 4.6, wl: 'canted', wh: 2.7, doors: [.085, .3, .66, .895] },
+    B38M: { name: 'Boeing 737 MAX 8', L: 39.5, R: 1.88, semi: 17.2, rc: 6.4, tc: 1.3, lex: 3.2, sweep: 27, dih: 6, ez: 4.85, ed: 2.1, el: 3.6, efwd: .78, edrop: .42, finH: 6.3, finRc: 5.6, finTc: 1.9, hs: 7.1, hrc: 3.9, htc: 1.3, gz: 2.86, gx: -1.6, nx: -4.4, bogie: 1, rw: .56, cy: 3.05, wl: 'split', wh: 2.6, doors: [.1, .885] },
+    A21N: { name: 'Airbus A321neo', L: 44.5, R: 1.98, semi: 17.2, rc: 6.1, tc: 1.6, lex: 4, sweep: 27, dih: 5, ez: 5.75, ed: 2.3, el: 3.8, efwd: .6, edrop: .5, finH: 6, finRc: 5.6, finTc: 2, hs: 6.2, hrc: 3.8, htc: 1.5, gz: 3.8, gx: -1.6, nx: -5.2, bogie: 1, rw: .58, cy: 3.4, wl: 'shark', wh: 2.4, doors: [.09, .3, .62, .89] }
+  };
+  const cv = (w, h, f) => { const c = document.createElement('canvas'); c.width = w; c.height = h; f(c.getContext('2d'), w, h); return c; };
+  const tex = (c, o) => { const t = new T.CanvasTexture(c); t.encoding = T.sRGBEncoding; t.anisotropy = 8; Object.assign(t, o || {}); return t; };
+  const rnd = (s => () => (s = (s * 16807) % 2147483647) / 2147483647)(4711);
+  const noise = (base, amp, size) => cv(size, size, (g, w, h) => { g.fillStyle = base; g.fillRect(0, 0, w, h); for (let i = 0; i < w * h * .6; i++) { const a = rnd() * amp; g.fillStyle = rnd() > .5 ? `rgba(255,255,255,${a})` : `rgba(0,0,0,${a})`; g.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 2, 1 + rnd() * 2); } });
+  const glowTex = tex(cv(64, 64, g => { const r = g.createRadialGradient(32, 32, 0, 32, 32, 32); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(.25, 'rgba(255,255,255,.55)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64); }));
+  const glow = (color, size) => { const s = new T.Sprite(new T.SpriteMaterial({ map: glowTex, color, blending: T.AdditiveBlending, depthWrite: false, transparent: true })); s.scale.set(size, size, 1); return s; };
+
+  // ---------- fuselage ----------
+  function fuselage(p) {
+    const { L, R } = p, fn = 3.3 * R / L, ft = 6.8 * R / L;
+    const rad = s => s < fn ? R * Math.pow(Math.max(0, 1 - Math.pow(1 - s / fn, 2)), .55) : s > 1 - ft ? R * (1 - .88 * Math.pow((s - (1 - ft)) / ft, 1.5)) : R;
+    const pts = [], N = 72; for (let i = 0; i <= N; i++) { const s = (1 - Math.cos(Math.PI * i / N)) / 2; pts.push(new T.Vector2(Math.max(rad(s), .002), L / 2 - s * L)); }
+    const geo = new T.LatheGeometry(pts, 56); geo.rotateZ(-HP);
+    const pos = geo.attributes.position, uv = geo.attributes.uv;
+    for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), s = Math.min(1, Math.max(0, (L / 2 - x) / L)), r = rad(s); let y = pos.getY(i); if (s < fn) y -= (R - r) * .3; else if (s > 1 - ft) y += (R - r) * .8; pos.setY(i, y); uv.setXY(i, s, uv.getX(i)); }
+    geo.computeVertexNormals();
+    const W = 4096, H = 1024, mx = W / L, my = H / (2 * Math.PI * R);
+    const windows = (g, w, h, col) => { const ax = w / L, ay = h / (2 * Math.PI * R); g.fillStyle = col; for (const uc of [.985, .515]) for (let m = .105 * L; m < .84 * L; m += .56) { if (p.doors.some(f => Math.abs(f * L - m) < .9)) continue; g.fillRect(m * ax - .16 * ax, uc * h - .2 * ay, .32 * ax, .4 * ay); } };
+    const cockpit = (g, w, h, col) => { g.fillStyle = col; const x0 = .021 * w * (63.7 / L) ** .5, x1 = .047 * w * (63.7 / L) ** .5; for (const [a, b] of [[.59, .635], [.645, .695], [.705, .745], [.755, .795], [.805, .855], [.865, .91]]) { g.beginPath(); g.moveTo(x0 + (x1 - x0) * .25, a * h); g.lineTo(x1, a * h); g.lineTo(x1, b * h); g.lineTo(x0 + (x1 - x0) * .25, b * h); g.closePath(); g.fill(); } };
+    const map = tex(cv(W, H, g => {
+      g.fillStyle = '#f7f8fa'; g.fillRect(0, 0, W, H);
+      const gr = g.createLinearGradient(0, .1 * H, 0, .4 * H); gr.addColorStop(0, 'rgba(176,183,193,0)'); gr.addColorStop(.5, 'rgba(176,183,193,.95)'); gr.addColorStop(1, 'rgba(176,183,193,0)'); g.fillStyle = gr; g.fillRect(0, .1 * H, W, .3 * H);
+      g.strokeStyle = 'rgba(20,30,45,.07)'; g.lineWidth = 1.5; for (let x = 2 * mx; x < W; x += 2.6 * mx) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
+      windows(g, W, H, '#18212d'); cockpit(g, W, H, '#10161f');
+      g.strokeStyle = 'rgba(70,80,96,.85)'; g.lineWidth = 2.5; const dw = (R > 2.5 ? 1.07 : .86) * mx, dh = 1.9 * my;
+      for (const f of p.doors) { const x = f * W - dw / 2; for (const y of [-1.5 * my, H - 1.5 * my, .5 * H - .4 * my]) { g.strokeRect(x, y, dw, dh); g.fillStyle = '#18212d'; g.fillRect(x + dw * .35, y + (y > H * .25 && y < H * .75 ? dh * .22 : dh * .62), dw * .3, dh * .16); } }
+      const fs = 1.18 * my; g.font = `700 ${fs}px "Helvetica Neue",Arial,sans-serif`; g.fillStyle = '#222b40'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.save(); g.translate(.275 * W, .985 * H - 1.55 * my); g.fillText('TURKISH AIRLINES', 0, 0); g.restore();
+      g.save(); g.translate(.275 * W, .515 * H + 1.55 * my); g.scale(-1, -1); g.fillText('TURKISH AIRLINES', 0, 0); g.restore();
+    }), { flipY: false });
+    const emap = tex(cv(2048, 512, (g, w, h) => { g.fillStyle = '#000'; g.fillRect(0, 0, w, h); windows(g, w, h, '#ffd98a'); cockpit(g, w, h, '#3a4a40'); }), { flipY: false });
+    const mat = new T.MeshPhysicalMaterial({ map, emissiveMap: emap, emissive: 0xffffff, emissiveIntensity: 0, roughness: .3, metalness: .05, clearcoat: .8, clearcoatRoughness: .12 });
+    const m = new T.Mesh(geo, mat); m.castShadow = true; return m;
+  }
+
+  // ---------- lofted aerofoil surfaces (wings, tail, winglets) ----------
+  const FOIL = [[0, 0], [.012, .13], [.05, .29], [.15, .45], [.3, .5], [.5, .44], [.7, .3], [.9, .1], [1, 0], [.9, -.04], [.7, -.14], [.5, -.24], [.3, -.3], [.15, -.28], [.05, -.2], [.012, -.1]];
+  function loft(secs, mat) {
+    const n = FOIL.length, v = [], idx = [];
+    for (const s of secs) for (const [a, b] of FOIL) v.push(s.p[0] - a * s.c + s.tv[0] * b * s.c * s.th * 2, s.p[1] + s.tv[1] * b * s.c * s.th * 2, s.p[2] + s.tv[2] * b * s.c * s.th * 2);
+    for (let k = 0; k < secs.length - 1; k++) for (let i = 0; i < n; i++) { const a = k * n + i, b = k * n + (i + 1) % n, c = a + n, d = b + n; idx.push(a, c, b, b, c, d); }
+    const last = (secs.length - 1) * n; for (let i = 1; i < n - 1; i++) idx.push(last, last + i, last + i + 1);
+    const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(v, 3)); g.setIndex(idx); g.computeVertexNormals();
+    const m = new T.Mesh(g, mat); m.castShadow = true; return m;
+  }
+
+  function engine(p, mats) {
+    const g = new T.Group(), rd = p.ed / 2, el = p.el, prof = [[.14, .02], [.14, .8], [.02, .83], [0, .9], [.03, .97], [.16, 1], [.5, 1], [.74, .9], [.9, .7], [.9, .52]];
+    const nac = new T.Mesh(new T.LatheGeometry(prof.map(([a, r]) => new T.Vector2(r * rd, -a * el)), 40).rotateZ(-HP), mats.nacelle); nac.castShadow = true; g.add(nac);
+    const fan = new T.Mesh(new T.CircleGeometry(.8 * rd, 40), mats.fan); fan.rotation.y = HP; fan.position.x = -.13 * el; g.add(fan);
+    const spin = new T.Mesh(new T.ConeGeometry(.24 * rd, .12 * el, 24).rotateZ(-HP), mats.metal); spin.position.x = -.08 * el; g.add(spin);
+    g.add(new T.Mesh(new T.LatheGeometry([[.84, .5], [1, .4], [1.18, .1]].map(([a, r]) => new T.Vector2(r * rd, -a * el)), 28).rotateZ(-HP), mats.metal));
+    const lip = new T.Mesh(new T.TorusGeometry(.865 * rd, .05 * rd, 10, 40), mats.chrome); lip.rotation.y = HP; lip.position.x = -.015 * el; g.add(lip);
+    const py = new T.Mesh(new T.BoxGeometry(el * .78, rd * .9, .28), mats.nacelle); py.position.set(-el * .52, rd * 1.1, 0); py.castShadow = true; g.add(py);
+    g.userData.fan = fan; return g;
+  }
+
+  function gearLeg(x, z, yTop, yAxle, rw, pairs, spread, mats, wheels) {
+    const g = new T.Group();
+    const strut = new T.Mesh(new T.CylinderGeometry(rw * .17, rw * .2, yTop - yAxle, 12), mats.chrome); strut.position.set(x, (yTop + yAxle) / 2, z); g.add(strut);
+    for (let a = 0; a < pairs; a++) { const ax = x + (pairs > 1 ? (a - .5) * rw * 2.5 : 0);
+      const axle = new T.Mesh(new T.CylinderGeometry(rw * .1, rw * .1, spread * 2, 8).rotateX(HP), mats.metal); axle.position.set(ax, yAxle, z); g.add(axle);
+      for (const s of [1, -1]) { const w = new T.Mesh(new T.CylinderGeometry(rw, rw, rw * .62, 24).rotateX(HP), mats.tyre); w.position.set(ax, yAxle, z + s * spread); w.castShadow = true; g.add(w); wheels.push(w);
+        const hub = new T.Mesh(new T.CylinderGeometry(rw * .5, rw * .5, rw * .64, 16).rotateX(HP), mats.hub); hub.position.copy(w.position); g.add(hub); } }
+    if (pairs > 1) { const beam = new T.Mesh(new T.BoxGeometry(rw * 2.6, rw * .2, rw * .2), mats.metal); beam.position.set(x, yAxle, z); g.add(beam); }
+    return g;
+  }
+
+  function buildPlane(code) {
+    const p = TYPES[code] || TYPES.A333, { L, R } = p, P = new T.Group(), wheels = [], fans = [], lights = {};
+    const std = (c, r, m, o) => new T.MeshPhysicalMaterial(Object.assign({ color: c, roughness: r, metalness: m, side: T.DoubleSide, clearcoat: m < .5 && c > 0x300000 ? .5 : 0, clearcoatRoughness: .2, envMapIntensity: .7 }, o || {}));
+    const fanTex = tex(cv(256, 256, g => { g.fillStyle = '#0c0f14'; g.fillRect(0, 0, 256, 256); g.translate(128, 128); for (let i = 0; i < 22; i++) { g.rotate(Math.PI * 2 / 22); g.fillStyle = '#59616d'; g.beginPath(); g.moveTo(8, -3); g.quadraticCurveTo(70, -26, 124, -10); g.lineTo(124, 8); g.quadraticCurveTo(70, -6, 8, 4); g.fill(); } }));
+    const mats = { wing: std(0xc5cad2, .4, .25), white: std(0xf4f5f7, .35, .08), red: std(0x7a0012, .65, 0, { envMapIntensity: .04, clearcoat: 0 }), nacelle: std(0xf1f2f4, .35, .1), metal: std(0x555b64, .45, .7), chrome: std(0xbfc5cc, .25, .85), tyre: std(0x16181c, .9, 0), hub: std(0x9aa0a8, .4, .6), fan: new T.MeshStandardMaterial({ map: fanTex, roughness: .6, metalness: .4 }) };
+    const fus = fuselage(p); P.add(fus); const flaps = [];
+    const bird = g => { g.fillStyle = '#fff'; g.beginPath(); g.moveTo(52, 150); g.quadraticCurveTo(110, 138, 150, 96); g.quadraticCurveTo(170, 74, 200, 72); g.quadraticCurveTo(176, 92, 168, 118); g.quadraticCurveTo(150, 168, 96, 176); g.quadraticCurveTo(70, 176, 52, 150); g.fill(); };
+    const roundel = tex(cv(256, 256, g => { g.fillStyle = '#c70f2c'; g.beginPath(); g.arc(128, 128, 124, 0, 7); g.fill(); bird(g); }));
+    const tanS = Math.tan(p.sweep * D), tanD = Math.tan(p.dih * D), z0 = R * .4, y0 = -R * .5, zk = z0 + (p.semi - z0) * .32;
+    const wle = z => p.lex - (z - z0) * tanS, wy = z => y0 + (z - z0) * tanD;
+    for (const s of [1, -1]) {
+      const sec = (z, c, th) => ({ p: [wle(z), wy(z), s * z], c, th, tv: [0, 1, 0] }), tip = sec(p.semi, p.tc, .1);
+      P.add(loft([sec(z0, p.rc, .14), sec(zk, p.rc * .58, .12), tip], mats.wing));
+      const h = p.wh, out = p.wl === 'canted' ? .5 : .18;
+      P.add(loft([{ ...tip, th: .09 }, { p: [tip.p[0] - p.tc * .12, tip.p[1] + h * .16, s * (p.semi + h * .16)], c: p.tc * .82, th: .08, tv: [0, .7, -.7 * s] }, { p: [tip.p[0] - p.tc * .55 - h * .32, tip.p[1] + h, s * (p.semi + h * out + h * .12)], c: p.tc * .36, th: .08, tv: [0, .25, -s] }], mats.red));
+      if (p.wl === 'split') P.add(loft([{ ...tip, c: p.tc * .7, p: [tip.p[0] - p.tc * .2, tip.p[1], tip.p[2]], th: .08 }, { p: [tip.p[0] - p.tc * .75, tip.p[1] - h * .45, s * (p.semi + h * .16)], c: p.tc * .28, th: .08, tv: [0, .3, s] }], mats.red));
+      const hx = -L / 2 + p.hrc * 1.3, hsec = (z, c) => ({ p: [hx - (z - R * .3) * Math.tan(32 * D), R * .32 + (z - R * .3) * Math.tan(6 * D), s * z], c, th: .1, tv: [0, 1, 0] });
+      P.add(loft([hsec(R * .3, p.hrc), hsec(p.hs, p.htc)], mats.white));
+      const e = engine(p, mats); e.position.set(wle(p.ez) + p.el * p.efwd, wy(p.ez) - p.ed * p.edrop - .28, s * p.ez); P.add(e); fans.push(e.userData.fan);
+      const fl = new T.Mesh(new T.BoxGeometry(p.rc * .22, .12, (p.semi - z0) * .5), mats.wing); fl.position.set(wle(zk) - p.rc * .62, wy(zk) - .12, s * (z0 + (p.semi - z0) * .3)); fl.rotation.order = 'YZX'; fl.rotation.y = -s * Math.atan(tanS * .35); P.add(fl); flaps.push(fl);
+      const chord = z => z < zk ? p.rc + (p.rc * .58 - p.rc) * (z - z0) / (zk - z0) : p.rc * .58 + (p.tc - p.rc * .58) * (z - zk) / (p.semi - zk);
+      for (const f of [.24, .46, .68]) { const z = z0 + (p.semi - z0) * f, c = chord(z), ff = new T.Mesh(new T.SphereGeometry(1, 16, 10), mats.white); ff.scale.set(c * .42, c * .055 + .12, .26); ff.position.set(wle(z) - c * .78, wy(z) - c * .05 - .12, s * z); ff.castShadow = true; P.add(ff); }
+      const rd2 = p.ed / 2, dec = new T.Mesh(new T.CircleGeometry(rd2 * .36, 32), new T.MeshBasicMaterial({ map: roundel, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 })); dec.position.set(e.position.x - p.el * .42, e.position.y, e.position.z + s * (rd2 * .985)); if (s < 0) dec.rotation.y = Math.PI; P.add(dec);
+      const nav = glow(s > 0 ? 0x38ff7a : 0xff3030, 1.6); nav.position.set(tip.p[0] - p.tc * .2, tip.p[1] + .1, s * (p.semi + .15)); P.add(nav);
+      const st = glow(0xffffff, 7); st.position.copy(nav.position); P.add(st); (lights.strobe = lights.strobe || []).push(st);
+      const ll = glow(0xfff6dc, 4.5); ll.position.set(wle(z0 + 1.2) + .3, wy(z0 + 1.2) - .1, s * (z0 + 1.2)); P.add(ll); (lights.land = lights.land || []).push(ll);
+    }
+    const belly = new T.Mesh(new T.SphereGeometry(1, 32, 20), mats.white); belly.scale.set(p.rc * .78, R * .55, R * 1.12); belly.position.set(p.lex - p.rc * .5, -R * .62, 0); P.add(belly);
+    const fx = -L / 2 + p.finRc * 1.18, fy = R * .78;
+    P.add(loft([{ p: [fx, fy, 0], c: p.finRc, th: .09, tv: [0, 0, 1] }, { p: [fx - p.finH * Math.tan(40 * D), fy + p.finH, 0], c: p.finTc, th: .08, tv: [0, 0, 1] }], mats.red));
+    const logo = tex(cv(256, 256, g => { g.strokeStyle = '#fff'; g.lineWidth = 12; g.beginPath(); g.arc(128, 128, 112, 0, 7); g.stroke(); g.fillStyle = '#fff'; g.beginPath(); g.moveTo(52, 150); g.quadraticCurveTo(110, 138, 150, 96); g.quadraticCurveTo(170, 74, 200, 72); g.quadraticCurveTo(176, 92, 168, 118); g.quadraticCurveTo(150, 168, 96, 176); g.quadraticCurveTo(70, 176, 52, 150); g.fill(); }));
+    for (const s of [1, -1]) { const d = new T.Mesh(new T.CircleGeometry(p.finTc * .62, 40), new T.MeshBasicMaterial({ map: logo, transparent: true, depthWrite: false })); d.position.set(fx - p.finH * .58 * Math.tan(40 * D) - (p.finRc + p.finTc) * .25, fy + p.finH * .58, s * (p.finRc * .05 + .06)); if (s < 0) { d.rotation.y = Math.PI; } P.add(d); }
+    const gy = -p.cy, gear = new T.Group();
+    gear.add(gearLeg(L / 2 + p.nx, 0, -R * .8, gy + p.rw * .72, p.rw * .72, 1, p.rw * .42, mats, wheels));
+    for (const s of [1, -1]) gear.add(gearLeg(p.gx, s * p.gz, wy(p.gz) - .1, gy + p.rw, p.rw, p.bogie, p.rw * .78, mats, wheels));
+    P.add(gear);
+    const nl = glow(0xfff6dc, 4); nl.position.set(L / 2 + p.nx + .3, -R * 1.25, 0); P.add(nl); lights.land.push(nl);
+    const bt = glow(0xff2020, 5), bb = glow(0xff2020, 5); bt.position.set(L * .05, R + .2, 0); bb.position.set(0, -R - .5, 0); P.add(bt, bb); lights.beacon = [bt, bb];
+    const tl = glow(0xffffff, 1.6); tl.position.set(-L / 2 - .2, R * .7, 0); P.add(tl);
+    const spot = new T.SpotLight(0xfff2d0, 0, 260, .5, .6, 1.2); spot.position.set(L / 2 - 4, -R, 0); spot.target.position.set(L / 2 + 90, gy, 0); P.add(spot, spot.target); lights.spot = spot;
+    return { P, p, fus, wheels, fans, gear, lights, flaps };
+  }
+
+  // ---------- airport, runway, sky ----------
+  function buildWorld(scene) {
+    const W = {}, rep = (t, x, y) => { t.wrapS = t.wrapT = T.RepeatWrapping; t.repeat.set(x, y); return t; };
+    W.grassTex = rep(tex(noise('#8a8f86', .16, 256)), 500, 500);
+    W.grass = new T.Mesh(new T.PlaneGeometry(12000, 12000).rotateX(-HP), new T.MeshStandardMaterial({ map: W.grassTex, color: 0x5f8a45, roughness: 1, envMapIntensity: .2 })); W.grass.receiveShadow = true;
+    W.rwTex = rep(tex(cv(512, 512, (g, w, h) => { g.drawImage(noise('#3c4047', .12, 512), 0, 0); g.fillStyle = 'rgba(15,15,18,.35)'; for (const y of [.42, .58]) g.fillRect(0, y * h - 14, w, 28); g.fillStyle = '#e9e9e4'; g.fillRect(0, h / 2 - 4, w / 2, 8); g.fillRect(0, h * .05, w, 7); g.fillRect(0, h * .95 - 7, w, 7); })), 100, 1);
+    W.rw = new T.Mesh(new T.PlaneGeometry(6000, 60).rotateX(-HP), new T.MeshStandardMaterial({ map: W.rwTex, roughness: .95 })); W.rw.position.y = .03; W.rw.receiveShadow = true;
+    W.apron = new T.Mesh(new T.PlaneGeometry(700, 420).rotateX(-HP), new T.MeshStandardMaterial({ map: rep(tex(cv(256, 256, (g, w, h) => { g.drawImage(noise('#8b8d8c', .1, 256), 0, 0); g.strokeStyle = 'rgba(40,40,40,.5)'; g.lineWidth = 2; g.strokeRect(0, 0, w, h); })), 46, 28), roughness: .95 })); W.apron.position.y = .02; W.apron.receiveShadow = true;
+    W.lead = new T.Mesh(new T.PlaneGeometry(400, .35).rotateX(-HP), new T.MeshBasicMaterial({ color: 0xe8c21a })); W.lead.position.set(60, .05, 0);
+    const lights = new T.Group(), lm = new T.MeshBasicMaterial({ color: 0xfff3c4 }), lg = new T.SphereGeometry(.3, 8, 6);
+    W.edge = new T.InstancedMesh(lg, lm, 80); const mtx = new T.Matrix4(); for (let i = 0; i < 40; i++) for (const s of [0, 1]) { mtx.setPosition(i * 60 - 1200, .4, s ? 30.5 : -30.5); W.edge.setMatrixAt(i * 2 + s, mtx); } lights.add(W.edge);
+    W.edgeGlow = []; for (let i = 0; i < 24; i++) for (const s of [1, -1]) { const gl = glow(0xfff0c0, 5); gl.position.set(i * 60 - 720, .5, s * 30.5); lights.add(gl); W.edgeGlow.push(gl); }
+    W.lights = lights;
+    // buildings
+    const winTex = (lit) => tex(cv(256, 64, (g, w, h) => { g.fillStyle = lit ? '#000' : '#b9c0c9'; g.fillRect(0, 0, w, h); for (let y = 8; y < h; y += 18) for (let x = 4; x < w; x += 10) { g.fillStyle = lit ? (rnd() > .35 ? '#ffe2a0' : '#221c10') : '#4a6a86'; g.fillRect(x, y, 7, 10); } }));
+    const bmat = () => new T.MeshStandardMaterial({ map: rep(winTex(false), 6, 1), emissiveMap: rep(winTex(true), 6, 1), emissive: 0xffffff, emissiveIntensity: 0, roughness: .7 });
+    const box = (w, h, d, x, y, z, m, par) => { const o = new T.Mesh(new T.BoxGeometry(w, h, d), m); o.position.set(x, y, z); o.castShadow = true; par.add(o); return o; };
+    W.bmats = []; const mk = () => { const m = bmat(); W.bmats.push(m); return m; }, conc = new T.MeshStandardMaterial({ color: 0xaeb4bb, roughness: .8 }), glass = new T.MeshStandardMaterial({ color: 0x335a78, roughness: .2, metalness: .5 });
+    W.gate = new T.Group(); box(360, 16, 40, 0, 8, 0, mk(), W.gate); box(380, 1.2, 46, 0, 16.6, 0, conc, W.gate);
+    W.bridge = new T.Group(); W.gate.add(W.bridge);
+    W.osl = new T.Group(); const roof = new T.Mesh(new T.CylinderGeometry(1, 1, 372, 28, 1, false, -HP, Math.PI).rotateZ(HP), new T.MeshStandardMaterial({ color: 0xd9dde2, roughness: .45, metalness: .5, side: T.DoubleSide })); roof.scale.set(1, 9, 25); roof.position.y = 16.4; roof.castShadow = true; W.osl.add(roof);
+    const front = new T.Mesh(new T.PlaneGeometry(360, 15), new T.MeshStandardMaterial({ color: 0x2c4a63, roughness: .12, metalness: .7, emissive: 0xffd9a0, emissiveIntensity: 0 })); front.position.set(0, 8.5, 20.2); W.osl.add(front); W.oslGlass = front.material;
+    for (let x = -176; x <= 176; x += 8) { const mull = new T.Mesh(new T.BoxGeometry(.5, 15, .5), new T.MeshStandardMaterial({ color: 0xb98a58, roughness: .7 })); mull.position.set(x, 8.5, 20.5); W.osl.add(mull); }
+    W.gate.add(W.osl);
+    W.far = new T.Group(); box(420, 18, 50, -200, 9, -420, mk(), W.far); box(160, 26, 60, 420, 13, -460, mk(), W.far); box(90, 20, 90, -700, 10, -380, conc, W.far); box(90, 20, 90, 820, 10, 360, conc, W.far);
+    const tw = new T.Mesh(new T.CylinderGeometry(4, 5.5, 52, 16), conc); tw.position.set(120, 26, -400); W.far.add(tw); const cab = new T.Mesh(new T.CylinderGeometry(8, 6, 7, 16), glass); cab.position.set(120, 55, -400); W.far.add(cab); W.tower = tw; W.cab = cab;
+    W.trees = new T.Group(); const tm = new T.MeshStandardMaterial({ color: 0x2f5d34, roughness: 1, flatShading: true, envMapIntensity: .15 }), tm2 = new T.MeshStandardMaterial({ color: 0x3f7a3a, roughness: 1, flatShading: true, envMapIntensity: .15 }), trk = new T.MeshStandardMaterial({ color: 0x4a3a2a, roughness: 1 });
+    const inst = (geo, mat, arr, par) => { const im = new T.InstancedMesh(geo, mat, arr.length), q = new T.Quaternion(), e = new T.Euler(), m4 = new T.Matrix4(); arr.forEach((a, i) => { e.set(0, a[6] || 0, 0); q.setFromEuler(e); m4.compose(new T.Vector3(a[0], a[1], a[2]), q, new T.Vector3(a[3], a[4], a[5])); im.setMatrixAt(i, m4); }); im.castShadow = true; par.add(im); return im; };
+    const spots = []; for (let i = 0; i < 150; i++) spots.push([rnd() * 2400 - 1200, (rnd() > .5 ? 1 : -1) * (120 + rnd() * rnd() * 520), .6 + rnd() * .9, rnd() * 6]);
+    W.treesC = new T.Group(); W.treesB = new T.Group(); W.trees.add(W.treesC, W.treesB);
+    inst(new T.CylinderGeometry(.5, .7, 4, 6), trk, spots.map(([x, z, k]) => [x, 2 * k, z, k, k, k]), W.treesC);
+    for (const [y, rr, hh] of [[6, 4.6, 8], [10, 3.6, 7], [14, 2.4, 6]]) inst(new T.ConeGeometry(rr, hh, 8), tm, spots.map(([x, z, k, a]) => [x, y * k, z, k, k, k, a]), W.treesC);
+    inst(new T.CylinderGeometry(.45, .7, 7, 6), trk, spots.map(([x, z, k]) => [x, 3.5 * k, z, k, k, k]), W.treesB);
+    for (const [ox, y, rr] of [[0, 10, 5.2], [2.6, 8.4, 3.6], [-2.4, 9, 3.9], [.6, 12.6, 3.4]]) inst(new T.IcosahedronGeometry(rr, 1), tm2, spots.map(([x, z, k, a]) => [x + ox * k * Math.cos(a), y * k, z + ox * k * Math.sin(a), k, k * .85, k, a]), W.treesB);
+    W.treeMat = tm; W.treeMat2 = tm2;
+    W.masts = []; for (const x of [-120, -40, 40, 120]) { const pole = new T.Mesh(new T.CylinderGeometry(.35, .5, 30, 8), conc); pole.position.set(x, 15, 24); W.gate.add(pole); const head = new T.Mesh(new T.BoxGeometry(5, .8, 1.4), conc); head.position.set(x, 30, 25); W.gate.add(head); const gl = glow(0xffe2b0, 16); gl.position.set(x, 29.4, 26); W.gate.add(gl); W.masts.push(gl); }
+    W.gse = new T.Group();
+    W.ring = new T.Mesh(new T.CylinderGeometry(6400, 6400, 420, 96, 1, true), new T.MeshBasicMaterial({ map: rep(tex(cv(1024, 128, (g, w, h) => { g.clearRect(0, 0, w, h); g.fillStyle = '#fff'; g.beginPath(); g.moveTo(0, h); let y = h * .55; for (let x = 0; x <= w; x += 8) { const t = x / w * Math.PI * 2; y = h * (.52 - .2 * Math.sin(t * 3 + 1) * Math.sin(t * 7) - .12 * Math.sin(t * 13 + 2) - .05 * Math.sin(t * 41)); g.lineTo(x, y); } g.lineTo(w, h); g.fill(); })), 4, 1), transparent: true, side: T.BackSide, fog: false, depthWrite: false })); W.ring.position.y = 150;
+    W.blob = new T.Mesh(new T.PlaneGeometry(1, 1).rotateX(-HP), new T.MeshBasicMaterial({ map: tex(cv(128, 128, g => { const rg = g.createRadialGradient(64, 64, 4, 64, 64, 64); rg.addColorStop(0, 'rgba(0,0,0,.75)'); rg.addColorStop(.5, 'rgba(0,0,0,.35)'); rg.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = rg; g.fillRect(0, 0, 128, 128); })), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 })); W.blob.position.y = .09;
+    W.ground = new T.Group(); W.ground.add(W.grass, W.rw, W.apron, W.lead, W.lights, W.gate, W.far, W.trees, W.gse, W.ring, W.blob); scene.add(W.ground);
+    const puff = tex(cv(256, 128, (g, w, h) => { for (let i = 0; i < 26; i++) { const x = 40 + rnd() * (w - 80), y = h * .62 - rnd() * rnd() * h * .4, rr = 16 + rnd() * 30; const rg = g.createRadialGradient(x, y, 0, x, y, rr); rg.addColorStop(0, 'rgba(255,255,255,.9)'); rg.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = rg; g.fillRect(x - rr, y - rr, 2 * rr, 2 * rr); } g.globalCompositeOperation = 'destination-out'; const lg = g.createLinearGradient(0, h * .6, 0, h * .8); lg.addColorStop(0, 'rgba(0,0,0,0)'); lg.addColorStop(1, 'rgba(0,0,0,1)'); g.fillStyle = lg; g.fillRect(0, h * .6, w, h * .4); }));
+    W.puffs = new T.Group(); W.puffMat = new T.SpriteMaterial({ map: puff, transparent: true, depthWrite: false, fog: false }); for (let i = 0; i < 22; i++) { const sp = new T.Sprite(W.puffMat), a = rnd() * Math.PI * 2, dd = 2600 + rnd() * 3200, k = 900 + rnd() * 1300; sp.position.set(Math.cos(a) * dd, 520 + rnd() * 1500, Math.sin(a) * dd); sp.scale.set(k, k * .42, 1); W.puffs.add(sp); } scene.add(W.puffs);
+    W.sun = new T.Sprite(new T.SpriteMaterial({ map: glowTex, color: 0xfff1cf, transparent: true, depthWrite: false, fog: false, blending: T.AdditiveBlending })); W.sun.scale.set(1500, 1500, 1); scene.add(W.sun);
+    W.dome = new T.Mesh(new T.SphereGeometry(9000, 32, 20), new T.MeshBasicMaterial({ side: T.BackSide, fog: false, depthWrite: false })); W.dome.renderOrder = -2; scene.add(W.dome);
+    // clouds for the view from the air
+    W.cloudTex = rep(tex(cv(512, 512, (g, w, h) => { g.clearRect(0, 0, w, h); for (let i = 0; i < 90; i++) { const x = rnd() * w, y = rnd() * h, r = 20 + rnd() * 60; for (const [ox, oy] of [[0, 0], [w, 0], [-w, 0], [0, h], [0, -h]]) { const rg = g.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r); rg.addColorStop(0, 'rgba(255,255,255,.75)'); rg.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = rg; g.fillRect(x + ox - r, y + oy - r, 2 * r, 2 * r); } } })), 10, 10);
+    W.clouds = new T.Mesh(new T.PlaneGeometry(40000, 40000).rotateX(-HP), new T.MeshBasicMaterial({ map: W.cloudTex, transparent: true, depthWrite: false, fog: true }));
+    W.below = new T.Mesh(new T.PlaneGeometry(40000, 40000).rotateX(-HP), new T.MeshBasicMaterial({ color: 0x53708a, fog: true }));
+    W.air = new T.Group(); W.air.add(W.below, W.clouds); scene.add(W.air);
+    const sv = []; for (let i = 0; i < 700; i++) { const a = rnd() * Math.PI * 2, e = rnd() * HP * .95 + .05; sv.push(Math.cos(a) * Math.cos(e) * 5000, Math.sin(e) * 5000, Math.sin(a) * Math.cos(e) * 5000); }
+    const sg = new T.BufferGeometry(); sg.setAttribute('position', new T.Float32BufferAttribute(sv, 3)); W.stars = new T.Points(sg, new T.PointsMaterial({ color: 0xffffff, size: 2.2, sizeAttenuation: false, transparent: true, opacity: 0, fog: false })); scene.add(W.stars);
+    return W;
+  }
+
+  function create(canvas) {
+    let rn; try { rn = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }); } catch (e) { return null; }
+    rn.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); rn.outputEncoding = T.sRGBEncoding; rn.shadowMap.enabled = true; rn.shadowMap.type = T.PCFSoftShadowMap; rn.toneMapping = T.ACESFilmicToneMapping; rn.toneMappingExposure = .92;
+    const scene = new T.Scene(), cam = new T.PerspectiveCamera(40, 1, 1, 12000), hemi = new T.HemisphereLight(0xdfeeff, 0x6b6f66, .9), sun = new T.DirectionalLight(0xffffff, 1.1);
+    sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -.0006; scene.add(hemi, sun, sun.target); scene.fog = new T.Fog(0xcfe6fb, 400, 5200);
+    const skyC = cv(4, 256, () => { }), skyT = tex(skyC), flood = new T.SpotLight(0xfff0dd, 0, 400, 1.0, .7, 1); flood.position.set(-30, 60, 110); scene.add(flood, flood.target);
+    const pm = new T.PMREMGenerator(rn), envs = {}; let W;
+    const envFor = (top, hor, day) => { const k = top.getHexString() + hor.getHexString(); if (!envs[k]) { const s = new T.Scene(), gnd = new T.Color(0x3a3f3a).multiplyScalar(.15 + .85 * day), c = cv(8, 128, (g, w, h) => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#' + top.getHexString()); gr.addColorStop(.48, '#' + hor.getHexString()); gr.addColorStop(.52, '#' + gnd.getHexString()); gr.addColorStop(1, '#' + gnd.getHexString()); g.fillStyle = gr; g.fillRect(0, 0, w, h); }); s.add(new T.Mesh(new T.SphereGeometry(50, 24, 16), new T.MeshBasicMaterial({ map: tex(c), side: T.BackSide }))); envs[k] = pm.fromScene(s, .03).texture; } return envs[k]; };
+    W = buildWorld(scene); W.dome.material.map = skyT;
+    let A = null, code = null, st = { mode: 'gate', u: 0, v: 0, airport: 'OSL', sunAlt: 30 }, d = 0, last = performance.now(), az = .9, el = .2, zoom = 1, drag = null, pinch = null, skyKey = '', gearK = 1, reduce = window.matchMedia && matchMedia('(prefers-reduced-motion:reduce)').matches;
+    const pts = new Map();
+    canvas.style.touchAction = 'none';
+    canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); drag = [e.clientX, e.clientY]; if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), z: zoom }; } });
+    canvas.addEventListener('pointermove', e => { if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, [e.clientX, e.clientY]);
+      if (pts.size === 2 && pinch) { const [a, b] = [...pts.values()]; zoom = Math.min(2.6, Math.max(.45, pinch.z * pinch.d / Math.hypot(a[0] - b[0], a[1] - b[1]))); return; }
+      if (drag) { az += (e.clientX - drag[0]) * .008; el = Math.min(1.3, Math.max(-.25, el + (e.clientY - drag[1]) * .006)); drag = [e.clientX, e.clientY]; } });
+    const up = e => { pts.delete(e.pointerId); if (pts.size < 2) pinch = null; if (!pts.size) drag = null; };
+    canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
+    canvas.addEventListener('wheel', e => { e.preventDefault(); zoom = Math.min(2.6, Math.max(.45, zoom * (e.deltaY > 0 ? 1.1 : .91))); }, { passive: false });
+
+    function setType(c) { if (c === code || !TYPES[c]) return; code = c; if (A) scene.remove(A.P); A = buildPlane(c); scene.add(A.P);
+      const p = A.p, s = sun.shadow.camera; s.left = -p.L * .8; s.right = p.L * .8; s.top = p.L * .8; s.bottom = -p.L * .8; s.near = 1; s.far = 600; s.updateProjectionMatrix();
+      // terminal and jet bridge sized for this aircraft (door 1 is on the left side)
+      const tz = -(p.semi + 46); W.tz = tz; W.gate.position.set(10, 0, tz); while (W.bridge.children.length) W.bridge.remove(W.bridge.children[0]);
+      const dx = p.L / 2 - p.doors[0] * p.L - 10, len = -tz - 20 - p.R - .4, m = new T.MeshStandardMaterial({ color: 0xd7dbe0, roughness: .6 }), gl = new T.MeshStandardMaterial({ color: 0x3d5f7c, roughness: .25, metalness: .4 });
+      const tube = new T.Mesh(new T.BoxGeometry(3.2, 2.9, len), m); tube.position.set(dx, p.cy + .45, 20 + len / 2); tube.castShadow = true; W.bridge.add(tube);
+      const band = new T.Mesh(new T.BoxGeometry(3.26, 1, len * .92), gl); band.position.copy(tube.position); band.position.y += .35; W.bridge.add(band);
+      const head = new T.Mesh(new T.CylinderGeometry(2.6, 2.6, 3.1, 20), m); head.position.set(dx, p.cy + .45, 20 + len); W.bridge.add(head);
+      for (const f of [.35, .9]) { const leg = new T.Mesh(new T.BoxGeometry(.6, p.cy - 1, .6), m); leg.position.set(dx, (p.cy - 1) / 2, 20 + len * f); W.bridge.add(leg); }
+      while (W.gse.children.length) W.gse.remove(W.gse.children[0]);
+      const mm = c => new T.MeshStandardMaterial({ color: c, roughness: .6 }), tyre = mm(0x15171a), bx = (w, h, d2, x, y, z, mat, ry) => { const o = new T.Mesh(new T.BoxGeometry(w, h, d2), mat); o.position.set(x, y, z); o.rotation.y = ry || 0; o.castShadow = true; W.gse.add(o); return o; };
+      const wheelsAt = (x, z, w, l) => { for (const a of [-1, 1]) for (const b of [-1, 1]) { const t = new T.Mesh(new T.CylinderGeometry(.42, .42, .3, 12).rotateX(HP), tyre); t.position.set(x + a * l, .42, z + b * w); W.gse.add(t); } };
+      const nx = p.L / 2 + p.nx; bx(5.2, 1.1, 2.8, nx + 6.4, .95, 0, mm(0xf2c200)); bx(1.8, 1, 2.2, nx + 7.4, 2, 0, mm(0x2a3138)); bx(3.2, .14, .14, nx + 2.2, .7, 0, mm(0xdd3a1a)); wheelsAt(nx + 6.4, 0, 1.4, 1.6);
+      const bz = p.R + 9, bx0 = p.L * .16; bx(3, 1.5, 1.7, bx0 + 9, 1.1, bz, mm(0xf5f5f5)); wheelsAt(bx0 + 9, bz, .85, .9); [0x2d6cdf, 0xd9412b, 0x2f9e55, 0x8a8f98].forEach((c, i) => { bx(3, .25, 1.8, bx0 + 4.6 - i * 3.7, .75, bz, mm(0x555b63)); bx(2.6, 1.3, 1.6, bx0 + 4.6 - i * 3.7, 1.55, bz, mm(c)); wheelsAt(bx0 + 4.6 - i * 3.7, bz, .9, 1); });
+      const lz = p.R + 4.2, lx = p.L * .2; const belt = bx(1.3, .3, 8, lx, 1.5, lz, mm(0x30363d)); belt.rotation.x = .22; bx(2, .9, 4.4, lx, .75, lz + 2.6, mm(0xf2c200)); wheelsAt(lx, lz + 2.6, 1.6, .9);
+      const cx = p.L / 2 - p.doors[p.doors.length - 1] * p.L, cz = p.R + 4.2; bx(2.6, 2.8, 6.2, cx, p.cy + .9, cz, mm(0xf3f4f6)); bx(2.6, .25, 6.2, cx, p.cy + 2.4, cz, mm(0x9a0018)); bx(2.4, 1.2, 7, cx, 1, cz + .6, mm(0x3a4048)); bx(2.4, 2.2, 2, cx, 1.7, cz + 5, mm(0xf3f4f6)); for (const a of [-1.6, 1.6]) { const sc = bx(.2, p.cy - 1, .2, cx, p.cy / 2 + .3, cz + a, mm(0x7a8088)); sc.rotation.z = .35; }
+      const fz = p.ez + 9, fxx = p.lex - p.rc * .2; bx(8, 2.4, 2.5, fxx - 1, 1.9, fz, mm(0xe9ebee)); bx(2.2, 2.2, 2.5, fxx + 4.6, 1.6, fz, mm(0x9a0018)); wheelsAt(fxx + .6, fz, 1.2, 3.2);
+      const cone = new T.ConeGeometry(.28, .7, 10), cm = mm(0xff6a13); for (const [x, z] of [[p.L / 2 + 2, 3], [p.L / 2 + 2, -3], [p.lex - (p.semi - 2) * Math.tan(p.sweep * D) + 2, p.semi + 2], [p.lex - (p.semi - 2) * Math.tan(p.sweep * D) + 2, -p.semi - 2], [-p.L / 2 - 2, 0]]) { const o = new T.Mesh(cone, cm); o.position.set(x, .35, z); W.gse.add(o); }
+      W.blob.scale.set(p.L * 1.15, 1, p.semi * 1.5); }
+    function resize(w, h) { if (!w || !h) return; rn.setSize(w, h, false); cam.aspect = w / h; cam.fov = w < h * 1.15 ? 50 : 38; cam.updateProjectionMatrix(); }
+    function set(s) { Object.assign(st, s); }
+    const lerpC = (a, b, t) => new T.Color(a).lerp(new T.Color(b), t), clamp = x => Math.min(1, Math.max(0, x));
+    function sky(day, dusk) { const k = Math.round(day * 40) + '_' + Math.round(dusk * 20); if (k === skyKey) return; skyKey = k;
+      const top = lerpC(lerpC(0x040816, 0x2f7ad6, day), 0x2b3566, dusk * .6), hor = lerpC(lerpC(0x101c3a, 0xcfe6fb, day), 0xf0a268, dusk);
+      const g = skyC.getContext('2d'), gr = g.createLinearGradient(0, 0, 0, 256); gr.addColorStop(0, '#' + top.getHexString()); gr.addColorStop(.3, '#' + top.clone().lerp(hor, .45).getHexString()); gr.addColorStop(.5, '#' + hor.getHexString()); gr.addColorStop(1, '#' + hor.getHexString()); g.fillStyle = gr; g.fillRect(0, 0, 4, 256); skyT.needsUpdate = true; scene.background = hor.clone(); scene.environment = envFor(top, hor, day); W.ring.material.color.copy(hor.clone().lerp(new T.Color(0x24382c).multiplyScalar(.2 + .8 * day), .55)); W.puffMat.color.copy(lerpC(lerpC(0x3a4258, 0xffffff, day), 0xffc9a0, dusk * .7)); W.puffMat.opacity = .25 + .65 * day; W.sun.material.opacity = clamp(day * 1.5); W.sun.material.color.copy(lerpC(0xfff1cf, 0xff9a50, dusk)); flood.intensity = 1.3 * (1 - day); W.masts.forEach(m => m.material.opacity = clamp(1.2 - day * 2));
+      scene.fog.color.copy(hor); hemi.intensity = .1 + .42 * day; hemi.color.copy(lerpC(0x8ea2c8, 0xdfeeff, day)); sun.intensity = .15 + .95 * day; sun.color.copy(lerpC(0x9db4ff, lerpC(0xffffff, 0xffc890, dusk), clamp(day * 3)));
+      W.stars.material.opacity = clamp(1 - day * 2.2); const n = 1 - day; A && (A.fus.material.emissiveIntensity = n > .5 ? .95 : 0); W.bmats.forEach(m => m.emissiveIntensity = n > .5 ? .9 : 0); W.edgeGlow.forEach(g2 => g2.material.opacity = .25 + .75 * n); }
+    function frame() { if (!A) return; const n = performance.now(), dt = Math.min(.1, (n - last) / 1e3); last = n; const p = A.p, m = st.mode, u = st.u, v = st.v / 3.6;
+      let alt = 0, pitch = 0, air = false, gearDown = true;
+      if (m === 'takeoff') { const a = clamp((u - .2) / .8); alt = a * a * 420; pitch = Math.min(15 * D, a * 5); gearDown = a < .07; }
+      else if (m === 'landing') { alt = 260 * Math.pow(1 - u, 1.5); pitch = (3 + 3 * clamp((u - .9) / .1)) * D; }
+      else if (m === 'climb') { air = true; pitch = 7 * D; gearDown = false; } else if (m === 'cruise' || m == null) { air = m === 'cruise'; pitch = air ? 2.5 * D : 0; gearDown = !air; } else if (m === 'descent') { air = true; pitch = -1.5 * D; gearDown = false; }
+      gearK += ((gearDown ? 1 : 0) - gearK) * Math.min(1, dt * 1.2); A.gear.visible = gearK > .03; A.gear.scale.y = Math.max(.03, gearK); A.gear.position.y = (1 - gearK) * (-p.R * .5);
+      d += v * dt; const day = clamp((st.sunAlt + 6) / 14), dusk = clamp(1 - Math.abs(st.sunAlt - 1) / 9); sky(day, dusk);
+      // ground
+      W.ground.visible = !air; W.air.visible = air || alt > 150; const gy = -p.cy - alt; W.ground.position.y = gy;
+      const gate = m === 'gate' || m == null; W.gate.visible = W.apron.visible = W.lead.visible = W.gse.visible = gate; W.blob.visible = alt < 60; W.blob.material.opacity = .55 * (1 - alt / 60) * (.35 + .65 * day); W.rw.visible = W.lights.visible = !gate;
+      W.rwTex.offset.x = (d / 60) % 1; W.grassTex.offset.x = (d / 24) % 1; W.lights.position.x = -(d % 60); const wrap = (x, r) => ((x % r) + r) % r; W.far.position.x = 1200 - wrap(d + 1200, 2400); W.trees.position.x = 600 - wrap(d + 600, 1200);
+      const snow = st.airport === 'OSL'; W.osl.visible = snow; W.oslGlass.emissiveIntensity = day < .5 ? .55 : 0; W.tower.scale.y = snow ? 1.65 : 1; W.tower.position.y = snow ? 43 : 26; W.cab.position.y = snow ? 89 : 55; W.grass.material.color.set(snow ? 0xe8edf2 : st.airport === 'IST' ? 0x6f8450 : 0x4f8a3c); W.treeMat.color.set(snow ? 0x9fb3a6 : 0x2f5a36); W.treeMat2.color.set(st.airport === 'ACC' ? 0x2f8a3a : 0x55783e); W.treesC.visible = st.airport !== 'ACC'; W.treesB.visible = !snow;
+      if (W.air.visible) { W.air.position.y = air ? -2600 : gy - 40; W.cloudTex.offset.x = (d / 4000) % 1; W.below.visible = air; W.below.material.color.copy(lerpC(0x0c1626, st.airport === 'ACC' && u > .2 ? 0xc9a36a : 0x53708a, day)); W.clouds.material.opacity = air ? .9 : .0; W.clouds.material.color.copy(lerpC(0x55607a, 0xffffff, day)); }
+      scene.fog.near = air ? 3000 : 400; scene.fog.far = air ? 16000 : 5200;
+      // aircraft
+      A.P.rotation.z = pitch; A.P.position.y = 0; A.wheels.forEach(w => w.rotation.z -= (alt < 1 ? v : 0) / p.rw * dt); const moving = st.t ? 1 : 0; A.fans.forEach(f => f.rotation.x += (m === 'gate' || m == null ? .0 : 26) * dt);
+      const tt = n / 1e3, blink = (per, on, off) => ((tt + off) % per) < on; A.lights.strobe.forEach((s2, i) => s2.visible = moving && m !== 'gate' && blink(1.2, .07, 0) || (moving && m !== 'gate' && blink(1.2, .07, .16)));
+      A.lights.beacon.forEach(b => b.visible = !!moving && (m !== 'gate' || st.u > .5) && blink(1.1, .16, 0));
+      const lon = ['taxi', 'takeoff', 'landing', 'rollout'].includes(m); A.lights.land.forEach(l => { l.visible = lon; l.material.opacity = 1 - .65 * day; }); A.lights.spot.intensity = lon ? 2.2 * (1.1 - day) : 0;
+      // sun and camera
+      const sa = Math.max(4, Math.min(62, st.sunAlt)) * D, sd = new T.Vector3(Math.cos(sa) * .6, Math.sin(sa), Math.cos(sa) * .8).normalize(); sun.position.copy(sd).multiplyScalar(220); sun.target.position.set(0, 0, 0); const dfl = m === 'takeoff' ? .22 : (m === 'landing' || m === 'rollout') ? .55 : 0; A.flaps.forEach(f => f.rotation.z += (dfl - f.rotation.z) * Math.min(1, dt * 1.5)); flood.target.position.set(0, gy, 0); flood.position.set(-30, gy + 60, 110);
+      if (!drag && !reduce) az += dt * .06;
+      const tall = cam.aspect < 1.15, R = p.L * (tall ? 1.55 : 1.18) * zoom, minY = gy + 1.6; let cy = Math.sin(el) * R, ch = Math.cos(el) * R; if (!air && cy < minY) cy = minY;
+      cam.position.set(Math.cos(az) * ch, cy, Math.sin(az) * ch); if (gate && cam.position.z < W.tz + 30) cam.position.z = W.tz + 30; cam.lookAt(0, tall ? -p.R * .2 : 0, 0); W.dome.position.copy(cam.position); W.puffs.position.set(cam.position.x, gy, cam.position.z); W.puffs.visible = !air; W.sun.position.copy(cam.position).addScaledVector(sd, 8000); rn.render(scene, cam); }
+    window.__cam = (a, e) => { az = a; el = e; };
+    return { setType, set, resize, frame, name: () => A ? A.p.name : '', types: TYPES };
+  }
+  window.Plane3D = { create, TYPES };
+})();
